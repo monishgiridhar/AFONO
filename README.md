@@ -1,49 +1,229 @@
-# AFONO
+# AFONO — Real-Time Indian Sign Language Communication Prototype
 
-**Multimodal AI for Sign-Language Communication**
+AFONO is a real-time Indian Sign Language (ISL) recognition and two-way communication prototype that connects signing and hearing users through computer vision, temporal sequence modeling, text, and speech.
 
-AFONO is an ongoing project exploring how computer vision and machine learning can support communication between sign-language users and people who do not understand sign language.
+---
 
-The current work focuses on extracting structured visual information from sign-language videos as a foundation for future recognition and translation experiments.
+## Problem Statement
 
-## Current Progress
+Communication between Indian Sign Language (ISL) signers and hearing individuals who do not know sign language remains difficult in everyday and time-sensitive settings (such as healthcare or emergency assistance). Raw frame-by-frame sign classifiers are often noisy in live webcam conditions due to signer framing differences, hip occlusion, transition frames between signs, and ambiguous predictions.
 
-- Processing sign-language video samples.
-- Using MediaPipe Holistic to extract body, hand and facial landmarks.
-- Saving extracted landmark sequences as NumPy `.npy` files for each video.
-- Organising extracted data for subsequent machine-learning experiments.
+AFONO addresses this by combining:
+1. **Upper-body normalized landmark extraction** so predictions remain robust to camera framing and hip occlusion.
+2. **Temporal LSTM sequence classification** over 30-frame windows.
+3. **5-stage real-time stabilization and ambiguity handling** that avoids blind commitment when predictions are uncertain and lets the user choose from top-3 candidates.
+4. **Two-way communication tools** combining continuous sign token accumulation, deterministic phrase generation for supported sequences, offline/browser Text-to-Speech (TTS), and Speech-to-Text (STT) / text input for hearing partners.
 
-Each processed video is represented as a sequence of landmark frames, using MediaPipe's normalised x, y and z coordinates.
+---
 
-## Planned Development
+## Architecture & Workflow
 
-- Continuous sign-language phrase recognition.
-- Sentence-level text generation from recognised signs.
-- Handling incomplete or ambiguous gestures.
-- Confidence-aware predictions and alternative suggestions.
-- Exploring visual and pose-based information together.
+```text
+Webcam Frame (BGR)
+  -> LandmarkExtractor (MediaPipe Holistic: 1,662 raw pose/face/hand landmarks)
+  -> RobustNormalizer (Upper-body shoulder/chest-centered: 258 features per frame)
+  -> Rolling Temporal Buffer (30-frame deque)
+  -> AFONO V3 LSTM Model (models/isl_lstm_v3.h5 -> 11-class softmax)
+  -> RealtimeStabilizer (IDLE -> DETECTING -> STABLE -> COMMITTED -> COOLDOWN + Top-3 ranking)
+  -> ContinuousRecognizer (Token accumulation, hold deduplication, manual finalize/clear/reset)
+  -> PhraseGenerator (Deterministic phrase templates for supported sequences + safe fallback)
+  -> Communication UI (Flask web app: live stream, candidate selection, chat, STT, text input, TTS)
+```
 
-These are planned features and are not yet completed.
+### Supported Vocabulary (11 Controlled ISL Classes)
 
-## Technology Stack
+`Accident`, `Allergy`, `Doctor`, `Hello`, `Help`, `Love`, `Money`, `Pain`, `Police`, `Thank_you`, `Wait`
 
-- Python
-- MediaPipe Holistic
-- OpenCV
-- NumPy
-- Computer Vision
-- Machine Learning
+---
 
-## Project Status
+## Current Implementation & Verified Scope
 
-**Currently in development.**
+### Implemented Features
+- **Landmark Extraction & Normalization (`afono_core/landmark_extractor.py`, `afono_core/normalizer.py`)**: Extracts 1,662 raw MediaPipe Holistic coordinates and transforms them into a 258-feature upper-body normalized vector (pose + left hand + right hand, hip-invariant).
+- **V3 Temporal LSTM (`tools/train_v3.py`, `tools/infer_realtime_v3.py`)**: Classifies 30-frame sequences (`(30, 258)`) into the 11 supported ISL classes.
+- **Temporal Stabilization (`afono_core/stabilizer.py`)**: 5-stage lifecycle (`IDLE`, `DETECTING`, `STABLE`, `COMMITTED`, `COOLDOWN`) with motion-energy gating (`0.0025`), temporal stability window, hold duplicate suppression, and top-3 confidence-aware candidate ranking.
+- **Continuous Sign Accumulation (`afono_core/continuous_recognizer.py`)**: Accumulates committed sign tokens across natural pauses; in the interactive web UI, passive idle auto-finalization is disabled so the user explicitly controls when to finalize/send.
+- **Deterministic Phrase Generation (`afono_core/phrase_generator.py`)**: Maps supported multi-sign sequences (such as `Hello -> Help -> Doctor` -> `"Hello, I need help from the doctor."`) using rule-based templates, displays single signs directly, and falls back safely for unsupported sequences.
+- **Two-Way Communication Web UI (`tools/app_communication_ui.py`, `tools/homepage_template.py`)**:
+  - Landing page at `/` and interactive communication interface at `/app` (aliases `/communication`, `/demo`).
+  - Clickable top-3 candidate commitment via `POST /api/commit_candidate`.
+  - Hearing-user input via Web Speech API (STT) and direct text input.
+  - Offline Text-to-Speech (`afono_core/tts.py` via `pyttsx3`) with browser `speechSynthesis` fallback.
 
-The present focus is video processing and landmark extraction. Recognition and translation components are part of the planned development.
+### Verified Evaluation Metrics (Controlled 11-Class V3 Split)
+Generated by `tools/evaluate_v3.py` (saved to `models/evaluation_v3/metrics_summary_v3.json` when evaluated locally) and verified by `tools/generate_v3_confusion_matrix.py` on the 276-sample recorded webcam dataset split into **188 train / 44 validation / 44 test** sequences (4 test samples per class across 11 classes):
+- **Validation Accuracy (44 samples)**: 93.18%
+- **Held-Out Test Accuracy (44 samples)**: 97.73% (43 / 44 correct; 1 misclassification: `Money` -> `Hello`)
+- **Macro Precision**: 98.18%
+- **Macro Recall**: 97.73%
+- **Macro F1-Score**: 97.69%
+- **Evaluation Scope**: Condition-aware within-session split stratified by lighting, distance, and background (`is_unseen_signer_test: false`, `is_unseen_session_test: false`). These metrics validate the controlled 11-class pipeline within session and do **not** claim unseen-signer generalization.
+- **Automated Test Suite**: 87 total tests in `tests/`. On a fresh clone without excluded local model weights or datasets, 46 unit tests run and pass while 41 integration tests are conditionally skipped with clear reasons.
 
-## Author
+### Known Scope & Limitations
+- This prototype uses a controlled **11-class vocabulary** to validate the end-to-end recognition and communication pipeline.
+- Runtime inference frame rate depends on local CPU/GPU hardware and physical webcam capture rate.
+- It is **not** general open-vocabulary ISL-to-English translation, does not include A–Z fingerspelling, and does not perform remote multi-device WebRTC streaming.
 
-**Monish Giridhar**  
-MCA Student, PES University
+---
 
-- GitHub: https://github.com/monishgiridhar
-- LinkedIn: (https://www.linkedin.com/in/monish-giridhar)
+## Technologies Used
+
+- **Python 3.12**
+- **TensorFlow / Keras (`2.17.1`)** — Temporal LSTM model training and inference
+- **MediaPipe (`0.10.21`)** — Holistic pose and hand landmark extraction
+- **OpenCV (`opencv-contrib-python 4.11.0.86`)** — Webcam capture and frame encoding
+- **NumPy (`1.26.4`) & scikit-learn (`1.9.1`)** — Vectorized normalization and evaluation metrics
+- **Flask (`3.1.3`)** — Local HTTP server, REST API, and MJPEG webcam streaming
+- **pyttsx3 (`2.99`)** — Offline Text-to-Speech synthesis
+- **Matplotlib (`3.11.2`)** — Training curves and confusion matrix generation
+- **pytest (`9.2.0`)** — Automated test execution
+
+---
+
+## Repository Structure
+
+```text
+AFONO/
+├── afono_core/                    # Core ML, normalization, stabilization, phrase & TTS modules
+│   ├── config.py
+│   ├── continuous_recognizer.py
+│   ├── dataset.py
+│   ├── landmark_extractor.py
+│   ├── normalizer.py
+│   ├── phrase_generator.py
+│   ├── stabilizer.py
+│   ├── tts.py
+│   └── validator.py
+├── models/
+│   └── label_map_v3.json          # Class index-to-label mapping (weights excluded from Git)
+├── tools/                         # Web app, CLI inference, dataset recording, training & evaluation
+│   ├── app_communication_ui.py
+│   ├── homepage_template.py
+│   ├── infer_realtime_v3.py
+│   ├── train_v3.py
+│   ├── evaluate_v3.py
+│   ├── generate_v3_confusion_matrix.py
+│   ├── record_webcam_dataset.py
+│   ├── dataset_summary.py
+│   ├── verify_dataset.py
+│   ├── check_expansion_quality.py
+│   ├── diagnose_webcam_alignment.py
+│   ├── demo_realtime_stabilizer.py
+│   ├── demo_continuous_recognition.py
+│   └── DATA_COLLECTION_GUIDE.md
+├── tests/                         # Automated unit and integration test suite
+└── requirements.txt
+```
+
+---
+
+## Installation & Setup
+
+### Prerequisites
+- Python **3.12** (recommended; tested with Python 3.12.0 on Windows)
+- A working webcam (optional for mock UI mode and unit tests)
+
+### Create Virtual Environment & Install Dependencies
+
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+**macOS / Linux:**
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+---
+
+## Obtaining or Generating Excluded Model Weights
+
+Trained model checkpoints (`models/isl_lstm_v3.h5`) and raw webcam datasets (`data/webcam_dataset/`) are intentionally excluded from this Git repository to keep the repository lightweight.
+
+To run live inference or the communication UI, you need `models/isl_lstm_v3.h5` in place:
+
+### Option 1: Train Locally From Your Own Recorded Webcam Dataset
+1. Record sequences for the 11 supported signs (see `tools/DATA_COLLECTION_GUIDE.md`):
+   ```bash
+   python tools/record_webcam_dataset.py --camera 0 --signer your_name
+   ```
+2. Verify dataset integrity:
+   ```bash
+   python tools/verify_dataset.py
+   ```
+3. Train the AFONO V3 LSTM model (generates `models/isl_lstm_v3.h5` and `models/label_map_v3.json`):
+   ```bash
+   python tools/train_v3.py
+   ```
+
+### Option 2: Pretrained Weights (If Published Separately)
+If pretrained `isl_lstm_v3.h5` weights are provided via GitHub Releases, download `isl_lstm_v3.h5` and place it at:
+```text
+models/isl_lstm_v3.h5
+```
+Ensure `models/label_map_v3.json` remains present alongside it.
+
+---
+
+## Running the Application
+
+### 1. Two-Way Communication Web Application
+```bash
+python tools/app_communication_ui.py --camera 0 --port 5000
+```
+Then open:
+- Landing page: `http://127.0.0.1:5000/`
+- Communication interface: `http://127.0.0.1:5000/app`
+
+To launch the web server without a physical camera (requires `models/isl_lstm_v3.h5`):
+```bash
+python tools/app_communication_ui.py --mock --port 5000
+```
+
+**Keyboard shortcuts in `/app`:** `SPACE` (Finalize/Send), `S` (Speak), `C` (Clear active buffer), `R` (Reset session).
+
+### 2. Direct OpenCV Real-Time Inference CLI
+```bash
+python tools/infer_realtime_v3.py
+```
+
+---
+
+## Training & Evaluation
+
+Once `data/webcam_dataset/` is populated:
+
+```bash
+# Inspect dataset statistics
+python tools/dataset_summary.py
+
+# Train AFONO V3 LSTM
+python tools/train_v3.py
+
+# Evaluate V3 on held-out test partition
+python tools/evaluate_v3.py
+
+# Generate 11x11 confusion matrix PNG (saved to reports/v3_confusion_matrix.png)
+python tools/generate_v3_confusion_matrix.py
+```
+
+---
+
+## Running Tests
+
+Run the automated test suite from the repository root with `pytest`:
+
+```bash
+pytest -v -rs
+```
+
+- **Fresh clone (without local weights or datasets):** 46 unit tests pass and 41 integration tests are conditionally skipped because `models/isl_lstm_v3.h5`, `data/webcam_dataset/`, or legacy V2 artifacts are intentionally excluded from Git.
+- **Full suite (with local `models/isl_lstm_v3.h5` and `data/webcam_dataset/`):** Integration tests for the Flask communication UI, real-time engine, and dataset splits execute automatically without modification.

@@ -1,0 +1,20 @@
+# Target environment: Python 3.12
+# Note: mediapipe==0.10.21 requires numpy<2 and opencv-contrib-python.
+# Pinning numpy==1.26.4 satisfies both mediapipe (<2.0) and opencv-contrib-python (>=1.26.0 on Python 3.12).
+
+# Core ML & Computer Vision
+tensorflow==2.17.1
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+scikit-learn==1.9.1
+
+# Web Communication Interface & Offline TTS
+flask==3.1.3
+pyttsx3==2.99
+
+# Training & Evaluation Plotting
+matplotlib==3.11.2
+
+# Automated Testing (development)
+pytest==9.2.0
